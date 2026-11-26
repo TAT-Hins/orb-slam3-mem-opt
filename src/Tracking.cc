@@ -2661,6 +2661,7 @@ void Tracking::CreateInitialMapMonocular()
 
 void Tracking::CreateMapInAtlas()
 {
+    ORB_KF_EVENT("new_map");
     mnLastInitFrameId = mCurrentFrame.mnId;
     mpAtlas->CreateNewMap();
     if (mSensor==System::IMU_STEREO || mSensor == System::IMU_MONOCULAR || mSensor == System::IMU_RGBD)
@@ -3608,6 +3609,7 @@ void Tracking::UpdateLocalKeyFrames()
 
 bool Tracking::Relocalization()
 {
+    ORB_OBS_SCOPE(profileRelocalization,"relocalization",mCurrentFrame.mnId,mCurrentFrame.mTimeStamp);
     Verbose::PrintMess("Starting relocalization", Verbose::VERBOSITY_NORMAL);
     // Compute Bag of Words Vector
     mCurrentFrame.ComputeBoW();
@@ -3618,10 +3620,11 @@ bool Tracking::Relocalization()
 
     if(vpCandidateKFs.empty()) {
         Verbose::PrintMess("There are not candidates", Verbose::VERBOSITY_NORMAL);
-        return false;
+        { ORB_OBS_SET(profileRelocalization,status,0); return false; }
     }
 
     const int nKFs = vpCandidateKFs.size();
+    ORB_OBS_SET(profileRelocalization,count,nKFs);
 
     // We perform first an ORB matching with each candidate
     // If enough matches are found we setup a PnP solver
@@ -3765,19 +3768,20 @@ bool Tracking::Relocalization()
 
     if(!bMatch)
     {
-        return false;
+        { ORB_OBS_SET(profileRelocalization,status,0); return false; }
     }
     else
     {
         mnLastRelocFrameId = mCurrentFrame.mnId;
         cout << "Relocalized!!" << endl;
-        return true;
+        { ORB_OBS_SET(profileRelocalization,status,1); return true; }
     }
 
 }
 
 void Tracking::Reset(bool bLocMap)
 {
+    ORB_KF_EVENT("reset");
     Verbose::PrintMess("System Reseting", Verbose::VERBOSITY_NORMAL);
 
     if(mpViewer)
@@ -3839,6 +3843,7 @@ void Tracking::Reset(bool bLocMap)
 
 void Tracking::ResetActiveMap(bool bLocMap)
 {
+    ORB_KF_EVENT("reset");
     Verbose::PrintMess("Active map Reseting", Verbose::VERBOSITY_NORMAL);
     if(mpViewer)
     {

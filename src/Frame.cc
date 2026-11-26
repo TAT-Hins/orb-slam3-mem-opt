@@ -16,6 +16,7 @@
 * If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "KfProfile.h"
 #include "Frame.h"
 
 #include "G2oTypes.h"
@@ -739,8 +740,15 @@ void Frame::ComputeBoW()
 {
     if(mBowVec.empty())
     {
+        ORB_OBS_SCOPE(profileBow,"frame_bow",mnId,mTimeStamp);
         vector<cv::Mat> vCurrentDesc = Converter::toDescriptorVector(mDescriptors);
         mpORBvocabulary->transform(vCurrentDesc,mBowVec,mFeatVec,4);
+        ORB_OBS_SET(profileBow,count,vCurrentDesc.size());
+        ORB_OBS_SET(profileBow,auxiliary,mBowVec.size());
+        ORB_OBS_SET(profileBow,status,1);
+        ORB_OBS_FINISH(profileBow);
+        ORB_OBS_INPUT("frame_bow_input",mnId,mTimeStamp,vCurrentDesc);
+        ORB_OBS_BOW("frame_bow_result",mnId,mTimeStamp,mBowVec,mFeatVec);
     }
 }
 

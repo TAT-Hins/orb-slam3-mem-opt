@@ -19,6 +19,7 @@
 
 
 #include "System.h"
+#include "KfExperimentConfig.h"
 #include "Converter.h"
 #include <thread>
 #include <pangolin/pangolin.h>
@@ -115,7 +116,11 @@ System::System(const string &strVocFile, const string &strSettingsFile, const eS
         cout << endl << "Loading ORB Vocabulary. This could take a while..." << endl;
 
         mpVocabulary = new ORBVocabulary();
+        ORB_OBS_SCOPE(profileVocabulary,"vocabulary_load",0,0,true);
         bool bVocLoad = mpVocabulary->loadFromTextFile(strVocFile);
+        ORB_OBS_SET(profileVocabulary,status,bVocLoad?1:0);
+        ORB_OBS_SET(profileVocabulary,count,mpVocabulary->size());
+        ORB_OBS_FINISH(profileVocabulary);
         if(!bVocLoad)
         {
             cerr << "Wrong path to vocabulary. " << endl;
@@ -125,7 +130,11 @@ System::System(const string &strVocFile, const string &strSettingsFile, const eS
         cout << "Vocabulary loaded!" << endl << endl;
 
         //Create KeyFrame Database
-        mpKeyFrameDatabase = new KeyFrameDatabase(*mpVocabulary);
+        {
+            ORB_OBS_SCOPE(profileDatabase,"database_construct",0,0,true);
+            mpKeyFrameDatabase = new KeyFrameDatabase(*mpVocabulary);
+            ORB_OBS_SET(profileDatabase,status,1);
+        }
 
         //Create the Atlas
         cout << "Initialization of Atlas from scratch " << endl;
@@ -137,7 +146,11 @@ System::System(const string &strVocFile, const string &strSettingsFile, const eS
         cout << endl << "Loading ORB Vocabulary. This could take a while..." << endl;
 
         mpVocabulary = new ORBVocabulary();
+        ORB_OBS_SCOPE(profileVocabulary,"vocabulary_load",0,0,true);
         bool bVocLoad = mpVocabulary->loadFromTextFile(strVocFile);
+        ORB_OBS_SET(profileVocabulary,status,bVocLoad?1:0);
+        ORB_OBS_SET(profileVocabulary,count,mpVocabulary->size());
+        ORB_OBS_FINISH(profileVocabulary);
         if(!bVocLoad)
         {
             cerr << "Wrong path to vocabulary. " << endl;
@@ -147,7 +160,11 @@ System::System(const string &strVocFile, const string &strSettingsFile, const eS
         cout << "Vocabulary loaded!" << endl << endl;
 
         //Create KeyFrame Database
-        mpKeyFrameDatabase = new KeyFrameDatabase(*mpVocabulary);
+        {
+            ORB_OBS_SCOPE(profileDatabase,"database_construct",0,0,true);
+            mpKeyFrameDatabase = new KeyFrameDatabase(*mpVocabulary);
+            ORB_OBS_SET(profileDatabase,status,1);
+        }
 
         cout << "Load File" << endl;
 
@@ -521,6 +538,7 @@ void System::Shutdown()
 
     cout << "Shutdown" << endl;
 
+    ORB_KF_EVENT("shutdown_begin");
     mpLocalMapper->RequestFinish();
     mpLoopCloser->RequestFinish();
     /*if(mpViewer)
@@ -544,6 +562,13 @@ void System::Shutdown()
         }*/
         /*usleep(5000);
     }*/
+
+    ORB_KF_EVENT("atlas_kfs",0,0,0,0,kfprofile::Payload(),mpAtlas->GetAllKeyFrames().size());
+    ORB_KF_EVENT("atlas_maps",0,0,0,0,kfprofile::Payload(),mpAtlas->GetAllMaps().size());
+    ORB_OBS("shutdown_lm_finished",0,0,0,mpLocalMapper->isFinished(),0,1,0);
+    ORB_OBS("shutdown_lc_finished",0,0,0,mpLoopCloser->isFinished(),0,1,0);
+    ORB_OBS("shutdown_gba_running",0,0,0,mpLoopCloser->isRunningGBA(),0,1,0);
+    ORB_KF_EVENT("shutdown_end");
 
     if(!mStrSaveAtlasToFile.empty())
     {

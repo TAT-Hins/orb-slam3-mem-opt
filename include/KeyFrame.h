@@ -19,6 +19,7 @@
 
 #ifndef KEYFRAME_H
 #define KEYFRAME_H
+#include "KfProfile.h"
 
 #include "MapPoint.h"
 #include "Thirdparty/DBoW2/DBoW2/BowVector.h"
@@ -270,6 +271,10 @@ public:
 
     // Set/check bad flag
     void SetBadFlag();
+#if ORB_KF_PROFILER
+    kfprofile::Payload ProfilePayload() const;
+#endif
+
     bool isBad();
 
     // Compute Scene Depth (q=2 median). Used in monocular.

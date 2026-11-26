@@ -1,0 +1,4 @@
+#ifndef ORB_KF_EXPERIMENT_CONFIG_H
+#define ORB_KF_EXPERIMENT_CONFIG_H
+#cmakedefine01 ORB_KF_PROFILER
+#endif

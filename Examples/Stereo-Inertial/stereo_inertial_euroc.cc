@@ -28,6 +28,7 @@
 
 
 #include<System.h>
+#include "KfProfile.h"
 #include "ImuTypes.h"
 #include "Optimizer.h"
 
@@ -46,6 +47,18 @@ int main(int argc, char **argv)
         cerr << endl << "Usage: ./stereo_inertial_euroc path_to_vocabulary path_to_settings path_to_sequence_folder_1 path_to_times_file_1 (path_to_image_folder_2 path_to_times_file_2 ... path_to_image_folder_N path_to_times_file_N) " << endl;
         return 1;
     }
+
+
+    ORB_KF_EVENT("process_begin");
+    ORB_KF_EVENT("mode",0,0,0,0,ORB_SLAM3::kfprofile::Payload(),
+                              0);
+#if ORB_KF_PROFILER
+    std::ofstream profileTracking("profile_tracking.csv");
+    profileTracking.exceptions(std::ios::badbit | std::ios::failbit);
+    profileTracking << "seq,frame,sensor_time_s,start_monotonic_s,end_monotonic_s,latency_ms,tracking_state,input_prepare_ms\n";
+    profileTracking << std::fixed << std::setprecision(9);
+#endif
+
 
     const int num_seq = (argc-3)/2;
     cout << "num_seq = " << num_seq << endl;
@@ -129,7 +142,10 @@ int main(int argc, char **argv)
     cout.precision(17);
 
     // Create SLAM system. It initializes all system threads and gets ready to process frames.
+    ORB_OBS_SCOPE(profileStartup,"system_construct",0,0,true);
     ORB_SLAM3::System SLAM(argv[1],argv[2],ORB_SLAM3::System::IMU_STEREO, false);
+    ORB_OBS_FINISH(profileStartup);
+    ORB_OBS("system_ready",0,0,0,0,0,1,0);
 
     cv::Mat imLeft, imRight;
     for (seq = 0; seq<num_seq; seq++)
@@ -143,6 +159,10 @@ int main(int argc, char **argv)
         int proccIm = 0;
         for(int ni=0; ni<nImages[seq]; ni++, proccIm++)
         {
+#if ORB_KF_PROFILER
+            const double profilePrepareStart=ORB_SLAM3::kfprofile::now();
+#endif
+
             // Read left and right images from file
             imLeft = cv::imread(vstrImageLeft[seq][ni],cv::IMREAD_UNCHANGED);
             imRight = cv::imread(vstrImageRight[seq][ni],cv::IMREAD_UNCHANGED);
@@ -198,6 +218,15 @@ int main(int argc, char **argv)
             double ttrack= std::chrono::duration_cast<std::chrono::duration<double> >(t2 - t1).count();
 
             vTimesTrack[ni]=ttrack;
+#if ORB_KF_PROFILER
+            profileTracking << seq << ',' << ni << ',' << tframe << ','
+                << std::chrono::duration<double>(t1.time_since_epoch()).count() << ','
+                << std::chrono::duration<double>(t2.time_since_epoch()).count() << ','
+                << ttrack * 1000.0 << ',' << SLAM.GetTrackingState() << ','
+                << 1000.0*(std::chrono::duration<double>(t1.time_since_epoch()).count()
+                           -profilePrepareStart) << '\n' << std::flush;
+#endif
+
 
             // Wait to load the next frame
             double T=0;
@@ -219,6 +248,12 @@ int main(int argc, char **argv)
 
 
     }
+#if ORB_KF_PROFILER
+    profileTracking.close();
+#endif
+
+    ORB_OBS("input_complete",0,0,0,tot_images,0,1,0);
+    ORB_KF_EVENT("tracking_end");
     // Stop all threads
     SLAM.Shutdown();
 
@@ -237,6 +272,8 @@ int main(int argc, char **argv)
         SLAM.SaveKeyFrameTrajectoryEuRoC("KeyFrameTrajectory.txt");
     }
 
+    ORB_OBS("main_return",0,0,0,0,0,1,0);
+    ORB_KF_EVENT("process_end");
     return 0;
 }
 

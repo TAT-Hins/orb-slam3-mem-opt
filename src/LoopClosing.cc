@@ -18,6 +18,7 @@
 
 
 #include "LoopClosing.h"
+#include "KfExperimentConfig.h"
 
 #include "Sim3Solver.h"
 #include "Converter.h"
@@ -27,6 +28,10 @@
 
 #include<mutex>
 #include<thread>
+#include<chrono>
+#include<fstream>
+#include<iomanip>
+#include <stdexcept>
 
 
 namespace ORB_SLAM3
@@ -90,6 +95,14 @@ void LoopClosing::SetLocalMapper(LocalMapping *pLocalMapper)
 void LoopClosing::Run()
 {
     mbFinished =false;
+    ORB_KF_EVENT("lc_thread_begin");
+#if ORB_KF_PROFILER
+    std::ofstream profileLoopClosing("profile_loop_closing.csv");
+    profileLoopClosing.exceptions(std::ios::badbit | std::ios::failbit);
+    profileLoopClosing << "start_monotonic_s,end_monotonic_s,latency_ms,region_detected,loop_corrected\n";
+    profileLoopClosing << std::fixed << std::setprecision(9);
+#endif
+
 
     while(1)
     {
@@ -107,6 +120,16 @@ void LoopClosing::Run()
             }
 #ifdef REGISTER_TIMES
             std::chrono::steady_clock::time_point time_StartPR = std::chrono::steady_clock::now();
+#endif
+
+#if ORB_KF_PROFILER
+            const auto profileLoopStart = std::chrono::steady_clock::now();
+#endif
+
+            ORB_KF_EVENT("lc_begin",
+                std::chrono::duration<double>(profileLoopStart.time_since_epoch()).count());
+#if ORB_KF_PROFILER
+            const int profileCorrectionsBefore = mnNumCorrection;
 #endif
 
             bool bFindedRegion = NewDetectCommonRegions();
@@ -294,6 +317,20 @@ void LoopClosing::Run()
 
             }
             mpLastCurrentKF = mpCurrentKF;
+#if ORB_KF_PROFILER
+            const auto profileLoopEnd = std::chrono::steady_clock::now();
+            profileLoopClosing << std::chrono::duration<double>(profileLoopStart.time_since_epoch()).count() << ','
+                << std::chrono::duration<double>(profileLoopEnd.time_since_epoch()).count() << ','
+                << std::chrono::duration<double, std::milli>(profileLoopEnd - profileLoopStart).count() << ','
+                << (bFindedRegion ? 1 : 0) << ','
+                << (mnNumCorrection > profileCorrectionsBefore ? 1 : 0) << '\n' << std::flush;
+#endif
+
+            ORB_KF_EVENT("lc_end",
+                std::chrono::duration<double>(profileLoopStart.time_since_epoch()).count(),
+                mpCurrentKF->mnId,mpCurrentKF->mnId,mpCurrentKF->mTimeStamp,
+                kfprofile::Payload(),bFindedRegion ? 1 : 0,
+                mnNumCorrection > profileCorrectionsBefore ? 1 : 0);
         }
 
         ResetIfRequested();
@@ -305,6 +342,18 @@ void LoopClosing::Run()
         usleep(5000);
     }
 
+#if ORB_KF_PROFILER
+    profileLoopClosing.close();
+#endif
+
+
+    #if ORB_KF_PROFILER
+    {
+        unique_lock<mutex> observationLock(mMutexLoopQueue);
+        ORB_OBS("lc_exit_queue",0,0,0,mlpLoopKeyFrameQueue.size(),0,1,0);
+    }
+    #endif
+    ORB_OBS("lc_run_return",0,0,0,0,0,1,0);
     SetFinish();
 }
 
@@ -312,7 +361,11 @@ void LoopClosing::InsertKeyFrame(KeyFrame *pKF)
 {
     unique_lock<mutex> lock(mMutexLoopQueue);
     if(pKF->mnId!=0)
+    {
         mlpLoopKeyFrameQueue.push_back(pKF);
+        ORB_KF_EVENT("lc_enqueue",0,pKF->mnId,pKF->mnId,pKF->mTimeStamp,
+                        kfprofile::Payload(),mlpLoopKeyFrameQueue.size());
+    }
 }
 
 bool LoopClosing::CheckNewKeyFrames()
@@ -323,9 +376,10 @@ bool LoopClosing::CheckNewKeyFrames()
 
 bool LoopClosing::NewDetectCommonRegions()
 {
+    ORB_OBS_SCOPE(profilePlace,"place_recognition");
     // To deactivate placerecognition. No loopclosing nor merging will be performed
     if(!mbActiveLC)
-        return false;
+        { ORB_OBS_SET(profilePlace,status,0); return false; }
 
     {
         unique_lock<mutex> lock(mMutexLoopQueue);
@@ -333,6 +387,8 @@ bool LoopClosing::NewDetectCommonRegions()
         mlpLoopKeyFrameQueue.pop_front();
         // Avoid that a keyframe can be erased while it is being process by this thread
         mpCurrentKF->SetNotErase();
+        ORB_KF_EVENT("lc_dequeue",0,mpCurrentKF->mnId,mpCurrentKF->mnId,
+                        mpCurrentKF->mTimeStamp,kfprofile::Payload(),mlpLoopKeyFrameQueue.size());
         mpCurrentKF->mbCurrentPlaceRecognition = true;
 
         mpLastMap = mpCurrentKF->GetMap();
@@ -342,7 +398,7 @@ bool LoopClosing::NewDetectCommonRegions()
     {
         mpKeyFrameDB->add(mpCurrentKF);
         mpCurrentKF->SetErase();
-        return false;
+        { ORB_OBS_SET(profilePlace,status,0); return false; }
     }
 
     if(mpTracker->mSensor == System::STEREO && mpLastMap->GetAllKeyFrames().size() < 5) //12
@@ -350,7 +406,7 @@ bool LoopClosing::NewDetectCommonRegions()
         // cout << "LoopClousure: Stereo KF inserted without check: " << mpCurrentKF->mnId << endl;
         mpKeyFrameDB->add(mpCurrentKF);
         mpCurrentKF->SetErase();
-        return false;
+        { ORB_OBS_SET(profilePlace,status,0); return false; }
     }
 
     if(mpLastMap->GetAllKeyFrames().size() < 12)
@@ -358,7 +414,7 @@ bool LoopClosing::NewDetectCommonRegions()
         // cout << "LoopClousure: Stereo KF inserted without check, map is small: " << mpCurrentKF->mnId << endl;
         mpKeyFrameDB->add(mpCurrentKF);
         mpCurrentKF->SetErase();
-        return false;
+        { ORB_OBS_SET(profilePlace,status,0); return false; }
     }
 
     //cout << "LoopClousure: Checking KF: " << mpCurrentKF->mnId << endl;
@@ -474,7 +530,7 @@ bool LoopClosing::NewDetectCommonRegions()
         vdEstSim3_ms.push_back(timeEstSim3);
 #endif
         mpKeyFrameDB->add(mpCurrentKF);
-        return true;
+        { ORB_OBS_SET(profilePlace,status,1); return true; }
     }
 
     //TODO: This is only necessary if we use a minimun score for pick the best candidates
@@ -523,13 +579,13 @@ bool LoopClosing::NewDetectCommonRegions()
 
     if(mbMergeDetected || mbLoopDetected)
     {
-        return true;
+        { ORB_OBS_SET(profilePlace,status,1); return true; }
     }
 
     mpCurrentKF->SetErase();
     mpCurrentKF->mbCurrentPlaceRecognition = false;
 
-    return false;
+    { ORB_OBS_SET(profilePlace,status,0); return false; }
 }
 
 bool LoopClosing::DetectAndReffineSim3FromLastKF(KeyFrame* pCurrentKF, KeyFrame* pMatchedKF, g2o::Sim3 &gScw, int &nNumProjMatches,
@@ -578,6 +634,7 @@ bool LoopClosing::DetectAndReffineSim3FromLastKF(KeyFrame* pCurrentKF, KeyFrame*
 bool LoopClosing::DetectCommonRegionsFromBoW(std::vector<KeyFrame*> &vpBowCand, KeyFrame* &pMatchedKF2, KeyFrame* &pLastCurrentKF, g2o::Sim3 &g2oScw,
                                              int &nNumCoincidences, std::vector<MapPoint*> &vpMPs, std::vector<MapPoint*> &vpMatchedMPs)
 {
+    ORB_OBS_SCOPE(profilePlace,"geometric_verification");
     int nBoWMatches = 20;
     int nBoWInliers = 15;
     int nSim3Inliers = 20;
@@ -892,7 +949,7 @@ bool LoopClosing::DetectCommonRegionsFromBoW(std::vector<KeyFrame*> &vpBowCand, 
             }
         }
     }
-    return false;
+    { ORB_OBS_SET(profilePlace,status,0); return false; }
 }
 
 bool LoopClosing::DetectCommonRegionsFromLastKF(KeyFrame* pCurrentKF, KeyFrame* pMatchedKF, g2o::Sim3 &gScw, int &nNumProjMatches,
@@ -968,6 +1025,7 @@ int LoopClosing::FindMatchesByProjection(KeyFrame* pCurrentKF, KeyFrame* pMatche
 
 void LoopClosing::CorrectLoop()
 {
+    ORB_OBS_SCOPE(profilePlace,"loop_correction");
     //cout << "Loop detected!" << endl;
 
     // Send a stop signal to Local Mapping
@@ -1214,6 +1272,7 @@ void LoopClosing::CorrectLoop()
 
 void LoopClosing::MergeLocal()
 {
+    ORB_OBS_SCOPE(profilePlace,"map_merge");
     int numTemporalKFs = 25; //Temporal KFs in the local window if the map is inertial.
 
     //Relationship to rebuild the essential graph, it is used two times, first in the local window and later in the rest of the map
@@ -1782,6 +1841,7 @@ void LoopClosing::MergeLocal()
 
 void LoopClosing::MergeLocal2()
 {
+    ORB_OBS_SCOPE(profilePlace,"map_merge_inertial");
     //cout << "Merge detected!!!!" << endl;
 
     int numTemporalKFs = 11; //TODO (set by parameter): Temporal KFs in the local window if the map is inertial.
@@ -2241,6 +2301,7 @@ void LoopClosing::ResetIfRequested()
     {
         cout << "Loop closer reset requested..." << endl;
         mlpLoopKeyFrameQueue.clear();
+        ORB_KF_EVENT("queue_reset");
         mLastLoopKFid=0;  //TODO old variable, it is not use in the new algorithm
         mbResetRequested=false;
         mbResetActiveMapRequested = false;
@@ -2253,6 +2314,7 @@ void LoopClosing::ResetIfRequested()
             KeyFrame* pKFi = *it;
             if(pKFi->GetMap() == mpMapToReset)
             {
+                ORB_KF_EVENT("queue_reset");
                 it = mlpLoopKeyFrameQueue.erase(it);
             }
             else
@@ -2266,7 +2328,11 @@ void LoopClosing::ResetIfRequested()
 }
 
 void LoopClosing::RunGlobalBundleAdjustment(Map* pActiveMap, unsigned long nLoopKF)
-{  
+{
+#if ORB_KF_PROFILER
+    kfprofile::GBAScope profileGBA;
+#endif
+
     Verbose::PrintMess("Starting Global Bundle Adjustment", Verbose::VERBOSITY_NORMAL);
 
 #ifdef REGISTER_TIMES

@@ -17,6 +17,7 @@
 */
 
 #include "KeyFrame.h"
+#include "KfExperimentConfig.h"
 #include "Converter.h"
 #include "ImuTypes.h"
 #include<mutex>
@@ -93,16 +94,25 @@ KeyFrame::KeyFrame(Frame &F, Map *pMap, KeyFrameDatabase *pKFDB):
     SetPose(F.GetPose());
 
     mnOriginMapId = pMap->GetId();
+    ORB_KF_EVENT("created",0,mnId,mnId,mTimeStamp,ProfilePayload());
 }
 
 void KeyFrame::ComputeBoW()
 {
     if(mBowVec.empty() || mFeatVec.empty())
     {
+        ORB_OBS_SCOPE(profileBow,"keyframe_bow",mnId,mTimeStamp);
         vector<cv::Mat> vCurrentDesc = Converter::toDescriptorVector(mDescriptors);
         // Feature vector associate features with nodes in the 4th level (from leaves up)
         // We assume the vocabulary tree has 6 levels, change the 4 otherwise
         mpORBvocabulary->transform(vCurrentDesc,mBowVec,mFeatVec,4);
+        ORB_OBS_SET(profileBow,count,vCurrentDesc.size());
+        ORB_OBS_SET(profileBow,auxiliary,mBowVec.size());
+        ORB_OBS_SET(profileBow,status,1);
+        ORB_OBS_FINISH(profileBow);
+        ORB_OBS_INPUT("keyframe_bow_input",mnId,mTimeStamp,vCurrentDesc);
+        ORB_OBS_BOW("keyframe_bow_result",mnId,mTimeStamp,mBowVec,mFeatVec);
+        ORB_KF_EVENT("bow_ready",0,mnId,mnId,mTimeStamp,ProfilePayload());
     }
 }
 
@@ -581,6 +591,7 @@ void KeyFrame::SetBadFlag()
         else if(mbNotErase)
         {
             mbToBeErased = true;
+            ORB_KF_EVENT("deferred",0,mnId,mnId,mTimeStamp);
             return;
         }
     }
@@ -676,7 +687,11 @@ void KeyFrame::SetBadFlag()
 
     mpMap->EraseKeyFrame(this);
     mpKeyFrameDB->erase(this);
+    ORB_KF_EVENT("retired",0,mnId,mnId,mTimeStamp,ProfilePayload());
+
 }
+
+
 
 bool KeyFrame::isBad()
 {
@@ -1156,4 +1171,30 @@ void KeyFrame::SetKeyFrameDatabase(KeyFrameDatabase* pKFDB)
     mpKeyFrameDB = pKFDB;
 }
 
+#if ORB_KF_PROFILER
+kfprofile::Payload KeyFrame::ProfilePayload() const
+{
+    kfprofile::Payload p;
+#if ORB_KF_PROFILER
+    p.descriptor=mDescriptors.total()*mDescriptors.elemSize();
+    p.vectors=(mvKeys.capacity()+mvKeysUn.capacity()+mvKeysRight.capacity())*sizeof(cv::KeyPoint)
+        +(mvuRight.capacity()+mvDepth.capacity())*sizeof(float)
+        +(mvLeftToRightMatch.capacity()+mvRightToLeftMatch.capacity())*sizeof(int);
+    const auto countGrid=[](const std::vector<std::vector<std::vector<size_t>>>& grid) {
+        std::uint64_t bytes=grid.capacity()*sizeof(std::vector<std::vector<size_t>>);
+        for(const auto& column:grid) {
+            bytes+=column.capacity()*sizeof(std::vector<size_t>);
+            for(const auto& cell:column) bytes+=cell.capacity()*sizeof(size_t);
+        }
+        return bytes;
+    };
+    p.grids=countGrid(mGrid)+countGrid(mGridRight);
+    for(const auto& item:mFeatVec) p.indices+=item.second.capacity()*sizeof(unsigned int);
+    p.bow=mBowVec.size();
+    p.nodes=mFeatVec.size();
+#endif
+    return p;
+}
+
+#endif
 } //namespace ORB_SLAM

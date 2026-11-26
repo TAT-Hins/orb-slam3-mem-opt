@@ -18,6 +18,7 @@
 
 
 #include "KeyFrameDatabase.h"
+#include "KfProfile.h"
 
 #include "KeyFrame.h"
 #include "Thirdparty/DBoW2/DBoW2/BowVector.h"
@@ -38,6 +39,7 @@ KeyFrameDatabase::KeyFrameDatabase (const ORBVocabulary &voc):
 
 void KeyFrameDatabase::add(KeyFrame *pKF)
 {
+    ORB_OBS_SCOPE(profileIndex,"db_add");
     unique_lock<mutex> lock(mMutex);
 
     for(DBoW2::BowVector::const_iterator vit= pKF->mBowVec.begin(), vend=pKF->mBowVec.end(); vit!=vend; vit++)
@@ -46,6 +48,7 @@ void KeyFrameDatabase::add(KeyFrame *pKF)
 
 void KeyFrameDatabase::erase(KeyFrame* pKF)
 {
+    ORB_OBS_SCOPE(profileIndex,"db_erase");
     unique_lock<mutex> lock(mMutex);
 
     // Erase elements in the Inverse File for the entry
@@ -67,12 +70,14 @@ void KeyFrameDatabase::erase(KeyFrame* pKF)
 
 void KeyFrameDatabase::clear()
 {
+    ORB_OBS_SCOPE(profileIndex,"db_clear");
     mvInvertedFile.clear();
     mvInvertedFile.resize(mpVoc->size());
 }
 
 void KeyFrameDatabase::clearMap(Map* pMap)
 {
+    ORB_OBS_SCOPE(profileIndex,"db_clearMap");
     unique_lock<mutex> lock(mMutex);
 
     // Erase elements in the Inverse File for the entry
@@ -99,6 +104,7 @@ void KeyFrameDatabase::clearMap(Map* pMap)
 
 vector<KeyFrame*> KeyFrameDatabase::DetectLoopCandidates(KeyFrame* pKF, float minScore)
 {
+    ORB_OBS_SCOPE(profileQuery,"db_DetectLoopCandidates",pKF->mnId,pKF->mTimeStamp);
     set<KeyFrame*> spConnectedKeyFrames = pKF->GetConnectedKeyFrames();
     list<KeyFrame*> lKFsSharingWords;
 
@@ -160,6 +166,10 @@ vector<KeyFrame*> KeyFrameDatabase::DetectLoopCandidates(KeyFrame* pKF, float mi
             nscores++;
 
             float si = mpVoc->score(pKF->mBowVec,pKFi->mBowVec);
+#if ORB_KF_PROFILER
+            if(kfprofile::detail()) { std::uint32_t bits; std::memcpy(&bits,&si,4);
+                ORB_OBS("db_DetectLoopCandidates_score",0,pKF->mnId,pKF->mTimeStamp,pKFi->mnId,0,1,bits); }
+#endif
 
             pKFi->mLoopScore = si;
             if(si>=minScore)
@@ -222,11 +232,12 @@ vector<KeyFrame*> KeyFrameDatabase::DetectLoopCandidates(KeyFrame* pKF, float mi
     }
 
 
-    return vpLoopCandidates;
+    { ORB_OBS_CANDIDATES("db_DetectLoopCandidates_result",pKF->mnId,pKF->mTimeStamp,vpLoopCandidates); ORB_OBS_SET(profileQuery,count,vpLoopCandidates.size()); ORB_OBS_SET(profileQuery,status,1); return vpLoopCandidates; }
 }
 
 void KeyFrameDatabase::DetectCandidates(KeyFrame* pKF, float minScore,vector<KeyFrame*>& vpLoopCand, vector<KeyFrame*>& vpMergeCand)
 {
+    ORB_OBS_SCOPE(profileQuery,"db_DetectCandidates",pKF->mnId,pKF->mTimeStamp);
     set<KeyFrame*> spConnectedKeyFrames = pKF->GetConnectedKeyFrames();
     list<KeyFrame*> lKFsSharingWordsLoop,lKFsSharingWordsMerge;
 
@@ -273,7 +284,13 @@ void KeyFrameDatabase::DetectCandidates(KeyFrame* pKF, float minScore,vector<Key
     }
 
     if(lKFsSharingWordsLoop.empty() && lKFsSharingWordsMerge.empty())
-        return;
+        {
+    ORB_OBS_CANDIDATES("db_DetectCandidates_loop",pKF->mnId,pKF->mTimeStamp,vpLoopCand);
+    ORB_OBS_CANDIDATES("db_DetectCandidates_merge",pKF->mnId,pKF->mTimeStamp,vpMergeCand);
+    ORB_OBS_SET(profileQuery,count,vpLoopCand.size());
+    ORB_OBS_SET(profileQuery,auxiliary,vpMergeCand.size());
+    ORB_OBS_SET(profileQuery,status,1);
+return; }
 
     if(!lKFsSharingWordsLoop.empty())
     {
@@ -301,6 +318,10 @@ void KeyFrameDatabase::DetectCandidates(KeyFrame* pKF, float minScore,vector<Key
                 nscores++;
 
                 float si = mpVoc->score(pKF->mBowVec,pKFi->mBowVec);
+#if ORB_KF_PROFILER
+            if(kfprofile::detail()) { std::uint32_t bits; std::memcpy(&bits,&si,4);
+                ORB_OBS("db_DetectCandidates_score",0,pKF->mnId,pKF->mTimeStamp,pKFi->mnId,0,1,bits); }
+#endif
 
                 pKFi->mLoopScore = si;
                 if(si>=minScore)
@@ -389,6 +410,10 @@ void KeyFrameDatabase::DetectCandidates(KeyFrame* pKF, float minScore,vector<Key
                 nscores++;
 
                 float si = mpVoc->score(pKF->mBowVec,pKFi->mBowVec);
+#if ORB_KF_PROFILER
+            if(kfprofile::detail()) { std::uint32_t bits; std::memcpy(&bits,&si,4);
+                ORB_OBS("db_DetectCandidates_score",0,pKF->mnId,pKF->mTimeStamp,pKFi->mnId,0,1,bits); }
+#endif
 
                 pKFi->mMergeScore = si;
                 if(si>=minScore)
@@ -463,10 +488,17 @@ void KeyFrameDatabase::DetectCandidates(KeyFrame* pKF, float minScore,vector<Key
         }
     }
 
+
+    ORB_OBS_CANDIDATES("db_DetectCandidates_loop",pKF->mnId,pKF->mTimeStamp,vpLoopCand);
+    ORB_OBS_CANDIDATES("db_DetectCandidates_merge",pKF->mnId,pKF->mTimeStamp,vpMergeCand);
+    ORB_OBS_SET(profileQuery,count,vpLoopCand.size());
+    ORB_OBS_SET(profileQuery,auxiliary,vpMergeCand.size());
+    ORB_OBS_SET(profileQuery,status,1);
 }
 
 void KeyFrameDatabase::DetectBestCandidates(KeyFrame *pKF, vector<KeyFrame*> &vpLoopCand, vector<KeyFrame*> &vpMergeCand, int nMinWords)
 {
+    ORB_OBS_SCOPE(profileQuery,"db_DetectBestCandidates",pKF->mnId,pKF->mTimeStamp);
     list<KeyFrame*> lKFsSharingWords;
     set<KeyFrame*> spConnectedKF;
 
@@ -499,7 +531,13 @@ void KeyFrameDatabase::DetectBestCandidates(KeyFrame *pKF, vector<KeyFrame*> &vp
         }
     }
     if(lKFsSharingWords.empty())
-        return;
+        {
+    ORB_OBS_CANDIDATES("db_DetectBestCandidates_loop",pKF->mnId,pKF->mTimeStamp,vpLoopCand);
+    ORB_OBS_CANDIDATES("db_DetectBestCandidates_merge",pKF->mnId,pKF->mTimeStamp,vpMergeCand);
+    ORB_OBS_SET(profileQuery,count,vpLoopCand.size());
+    ORB_OBS_SET(profileQuery,auxiliary,vpMergeCand.size());
+    ORB_OBS_SET(profileQuery,status,1);
+return; }
 
     // Only compare against those keyframes that share enough words
     int maxCommonWords=0;
@@ -529,13 +567,23 @@ void KeyFrameDatabase::DetectBestCandidates(KeyFrame *pKF, vector<KeyFrame*> &vp
         {
             nscores++;
             float si = mpVoc->score(pKF->mBowVec,pKFi->mBowVec);
+#if ORB_KF_PROFILER
+            if(kfprofile::detail()) { std::uint32_t bits; std::memcpy(&bits,&si,4);
+                ORB_OBS("db_DetectBestCandidates_score",0,pKF->mnId,pKF->mTimeStamp,pKFi->mnId,0,1,bits); }
+#endif
             pKFi->mPlaceRecognitionScore=si;
             lScoreAndMatch.push_back(make_pair(si,pKFi));
         }
     }
 
     if(lScoreAndMatch.empty())
-        return;
+        {
+    ORB_OBS_CANDIDATES("db_DetectBestCandidates_loop",pKF->mnId,pKF->mTimeStamp,vpLoopCand);
+    ORB_OBS_CANDIDATES("db_DetectBestCandidates_merge",pKF->mnId,pKF->mTimeStamp,vpMergeCand);
+    ORB_OBS_SET(profileQuery,count,vpLoopCand.size());
+    ORB_OBS_SET(profileQuery,auxiliary,vpMergeCand.size());
+    ORB_OBS_SET(profileQuery,status,1);
+return; }
 
     list<pair<float,KeyFrame*> > lAccScoreAndMatch;
     float bestAccScore = 0;
@@ -593,6 +641,12 @@ void KeyFrameDatabase::DetectBestCandidates(KeyFrame *pKF, vector<KeyFrame*> &vp
             }
         }
     }
+
+    ORB_OBS_CANDIDATES("db_DetectBestCandidates_loop",pKF->mnId,pKF->mTimeStamp,vpLoopCand);
+    ORB_OBS_CANDIDATES("db_DetectBestCandidates_merge",pKF->mnId,pKF->mTimeStamp,vpMergeCand);
+    ORB_OBS_SET(profileQuery,count,vpLoopCand.size());
+    ORB_OBS_SET(profileQuery,auxiliary,vpMergeCand.size());
+    ORB_OBS_SET(profileQuery,status,1);
 }
 
 bool compFirst(const pair<float, KeyFrame*> & a, const pair<float, KeyFrame*> & b)
@@ -603,6 +657,7 @@ bool compFirst(const pair<float, KeyFrame*> & a, const pair<float, KeyFrame*> & 
 
 void KeyFrameDatabase::DetectNBestCandidates(KeyFrame *pKF, vector<KeyFrame*> &vpLoopCand, vector<KeyFrame*> &vpMergeCand, int nNumCandidates)
 {
+    ORB_OBS_SCOPE(profileQuery,"db_DetectNBestCandidates",pKF->mnId,pKF->mTimeStamp);
     list<KeyFrame*> lKFsSharingWords;
     set<KeyFrame*> spConnectedKF;
 
@@ -635,7 +690,13 @@ void KeyFrameDatabase::DetectNBestCandidates(KeyFrame *pKF, vector<KeyFrame*> &v
         }
     }
     if(lKFsSharingWords.empty())
-        return;
+        {
+    ORB_OBS_CANDIDATES("db_DetectNBestCandidates_loop",pKF->mnId,pKF->mTimeStamp,vpLoopCand);
+    ORB_OBS_CANDIDATES("db_DetectNBestCandidates_merge",pKF->mnId,pKF->mTimeStamp,vpMergeCand);
+    ORB_OBS_SET(profileQuery,count,vpLoopCand.size());
+    ORB_OBS_SET(profileQuery,auxiliary,vpMergeCand.size());
+    ORB_OBS_SET(profileQuery,status,1);
+return; }
 
     // Only compare against those keyframes that share enough words
     int maxCommonWords=0;
@@ -660,13 +721,23 @@ void KeyFrameDatabase::DetectNBestCandidates(KeyFrame *pKF, vector<KeyFrame*> &v
         {
             nscores++;
             float si = mpVoc->score(pKF->mBowVec,pKFi->mBowVec);
+#if ORB_KF_PROFILER
+            if(kfprofile::detail()) { std::uint32_t bits; std::memcpy(&bits,&si,4);
+                ORB_OBS("db_DetectNBestCandidates_score",0,pKF->mnId,pKF->mTimeStamp,pKFi->mnId,0,1,bits); }
+#endif
             pKFi->mPlaceRecognitionScore=si;
             lScoreAndMatch.push_back(make_pair(si,pKFi));
         }
     }
 
     if(lScoreAndMatch.empty())
-        return;
+        {
+    ORB_OBS_CANDIDATES("db_DetectNBestCandidates_loop",pKF->mnId,pKF->mTimeStamp,vpLoopCand);
+    ORB_OBS_CANDIDATES("db_DetectNBestCandidates_merge",pKF->mnId,pKF->mTimeStamp,vpMergeCand);
+    ORB_OBS_SET(profileQuery,count,vpLoopCand.size());
+    ORB_OBS_SET(profileQuery,auxiliary,vpMergeCand.size());
+    ORB_OBS_SET(profileQuery,status,1);
+return; }
 
     list<pair<float,KeyFrame*> > lAccScoreAndMatch;
     float bestAccScore = 0;
@@ -727,11 +798,18 @@ void KeyFrameDatabase::DetectNBestCandidates(KeyFrame *pKF, vector<KeyFrame*> &v
         i++;
         it++;
     }
+
+    ORB_OBS_CANDIDATES("db_DetectNBestCandidates_loop",pKF->mnId,pKF->mTimeStamp,vpLoopCand);
+    ORB_OBS_CANDIDATES("db_DetectNBestCandidates_merge",pKF->mnId,pKF->mTimeStamp,vpMergeCand);
+    ORB_OBS_SET(profileQuery,count,vpLoopCand.size());
+    ORB_OBS_SET(profileQuery,auxiliary,vpMergeCand.size());
+    ORB_OBS_SET(profileQuery,status,1);
 }
 
 
 vector<KeyFrame*> KeyFrameDatabase::DetectRelocalizationCandidates(Frame *F, Map* pMap)
 {
+    ORB_OBS_SCOPE(profileQuery,"db_DetectRelocalizationCandidates",F->mnId,F->mTimeStamp);
     list<KeyFrame*> lKFsSharingWords;
 
     // Search all keyframes that share a word with current frame
@@ -781,6 +859,10 @@ vector<KeyFrame*> KeyFrameDatabase::DetectRelocalizationCandidates(Frame *F, Map
         {
             nscores++;
             float si = mpVoc->score(F->mBowVec,pKFi->mBowVec);
+#if ORB_KF_PROFILER
+            if(kfprofile::detail()) { std::uint32_t bits; std::memcpy(&bits,&si,4);
+                ORB_OBS("db_DetectRelocalizationCandidates_score",0,F->mnId,F->mTimeStamp,pKFi->mnId,0,1,bits); }
+#endif
             pKFi->mRelocScore=si;
             lScoreAndMatch.push_back(make_pair(si,pKFi));
         }
@@ -841,7 +923,7 @@ vector<KeyFrame*> KeyFrameDatabase::DetectRelocalizationCandidates(Frame *F, Map
         }
     }
 
-    return vpRelocCandidates;
+    { ORB_OBS_CANDIDATES("db_DetectRelocalizationCandidates_result",F->mnId,F->mTimeStamp,vpRelocCandidates); ORB_OBS_SET(profileQuery,count,vpRelocCandidates.size()); ORB_OBS_SET(profileQuery,status,1); return vpRelocCandidates; }
 }
 
 void KeyFrameDatabase::SetORBVocabulary(ORBVocabulary* pORBVoc)

@@ -18,6 +18,7 @@
 
 
 #include "LocalMapping.h"
+#include "KfExperimentConfig.h"
 #include "LoopClosing.h"
 #include "ORBmatcher.h"
 #include "Optimizer.h"
@@ -26,6 +27,8 @@
 
 #include<mutex>
 #include<chrono>
+#include<fstream>
+#include<iomanip>
 
 namespace ORB_SLAM3
 {
@@ -64,6 +67,14 @@ void LocalMapping::SetTracker(Tracking *pTracker)
 void LocalMapping::Run()
 {
     mbFinished = false;
+    ORB_KF_EVENT("lm_thread_begin");
+#if ORB_KF_PROFILER
+    std::ofstream profileLocalMapping("profile_local_mapping.csv");
+    profileLocalMapping.exceptions(std::ios::badbit | std::ios::failbit);
+    profileLocalMapping << "keyframe_time_s,start_monotonic_s,end_monotonic_s,latency_ms\n";
+    profileLocalMapping << std::fixed << std::setprecision(9);
+#endif
+
 
     while(1)
     {
@@ -79,6 +90,12 @@ void LocalMapping::Run()
 
             std::chrono::steady_clock::time_point time_StartProcessKF = std::chrono::steady_clock::now();
 #endif
+#if ORB_KF_PROFILER
+            const auto profileLMStart = std::chrono::steady_clock::now();
+#endif
+
+            ORB_KF_EVENT("lm_begin",
+                std::chrono::duration<double>(profileLMStart.time_since_epoch()).count());
             // BoW conversion and insertion in Map
             ProcessNewKeyFrame();
 #ifdef REGISTER_TIMES
@@ -247,7 +264,24 @@ void LocalMapping::Run()
             vdKFCullingSync_ms.push_back(timeKFCulling_ms);
 #endif
 
+#if ORB_KF_PROFILER
+            const double profileKFTime = mpCurrentKeyFrame->mTimeStamp;
+#endif
+
             mpLoopCloser->InsertKeyFrame(mpCurrentKeyFrame);
+#if ORB_KF_PROFILER
+            const auto profileLMEnd = std::chrono::steady_clock::now();
+            profileLocalMapping << profileKFTime << ','
+                << std::chrono::duration<double>(profileLMStart.time_since_epoch()).count() << ','
+                << std::chrono::duration<double>(profileLMEnd.time_since_epoch()).count() << ','
+                << std::chrono::duration<double, std::milli>(profileLMEnd - profileLMStart).count()
+                << '\n' << std::flush;
+#endif
+
+            ORB_KF_EVENT("lm_end",
+                std::chrono::duration<double>(profileLMStart.time_since_epoch()).count(),
+                mpCurrentKeyFrame->mnId,mpCurrentKeyFrame->mnId,profileKFTime,
+                kfprofile::Payload(),KeyframesInQueue());
 
 #ifdef REGISTER_TIMES
             std::chrono::steady_clock::time_point time_EndLocalMap = std::chrono::steady_clock::now();
@@ -278,6 +312,12 @@ void LocalMapping::Run()
         usleep(3000);
     }
 
+#if ORB_KF_PROFILER
+    profileLocalMapping.close();
+#endif
+
+    ORB_KF_EVENT("lm_thread_end",0,0,0,0,kfprofile::Payload(),KeyframesInQueue());
+    ORB_OBS("lm_run_return",0,0,0,KeyframesInQueue(),0,1,0);
     SetFinish();
 }
 
