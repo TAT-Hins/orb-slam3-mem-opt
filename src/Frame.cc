@@ -17,6 +17,10 @@
 */
 
 #include "KfProfile.h"
+#if ORB_KF_PROFILER
+#include <algorithm>
+#include <cmath>
+#endif
 #include "Frame.h"
 
 #include "G2oTypes.h"
@@ -131,8 +135,13 @@ Frame::Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeSt
 #endif
 
     N = mvKeys.size();
+    ORB_OBS("rectified_stereo_features",0,mnId,mTimeStamp,
+            mvKeys.size(),mvKeysRight.size(),1,0);
     if(mvKeys.empty())
+    {
+        ORB_OBS("rectified_stereo_depths",0,mnId,mTimeStamp,0,0,0,0);
         return;
+    }
 
     UndistortKeyPoints();
 
@@ -145,6 +154,10 @@ Frame::Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeSt
 
     mTimeStereoMatch = std::chrono::duration_cast<std::chrono::duration<double,std::milli> >(time_EndStereoMatches - time_StartStereoMatches).count();
 #endif
+    ORB_OBS("rectified_stereo_depths",0,mnId,mTimeStamp,
+            std::count_if(mvDepth.begin(),mvDepth.end(),
+                          [](float depth) { return std::isfinite(depth) && depth > 0; }),
+            0,1,0);
 
     mvpMapPoints = vector<MapPoint*>(N,static_cast<MapPoint*>(NULL));
     mvbOutlier = vector<bool>(N,false);

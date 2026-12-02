@@ -1,5 +1,26 @@
 # Canonical profiling tools
 
+## Stereo-inertial input resolution observations
+
+With `ORB_KF_PROFILER=ON`, the EuRoC stereo-inertial example appends
+`stereo_imread_ms`, `left_width_px`, `left_height_px`, `right_width_px` and
+`right_height_px` to `profile_tracking.csv`. The time covers the two
+sequential `cv::imread` calls together, including file access and decoding.
+The dimensions refer to the decoded inputs before rectification or resizing.
+The existing Tracking and input preparation column definitions still apply.
+
+In `profile_observations.csv`, each rectified pinhole stereo frame records
+`rectified_stereo_features` after extraction (`count` left, `auxiliary` right)
+and `rectified_stereo_depths` after matching and filtering (`count` finite
+positive depths). Depth status 1 means matching completed, including when there
+are zero valid depths. Status 0 with count 0 means matching was skipped because
+the left feature list was empty. Join the two events by `object_id` and
+`sensor_s`. For a single EuRoC sequence with unique timestamps, join to the
+Tracking CSV via `sensor_time_s`. The row writes and depth count execute
+inside the Tracking call and contribute to the measured latency.
+Both hooks compile out with PF OFF. Historical files can lack these columns
+and events. Their absence represents unavailable observations.
+
 Approved makeup protocol: `observation_repeat_study.py --study-root DIR makeup`
 first finishes the original schedule without replaying completed attempts, saves
 an `original-45/` numerical/report snapshot, then appends new run numbers only

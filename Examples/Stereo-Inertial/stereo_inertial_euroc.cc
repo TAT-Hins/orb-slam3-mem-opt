@@ -55,7 +55,8 @@ int main(int argc, char **argv)
 #if ORB_KF_PROFILER
     std::ofstream profileTracking("profile_tracking.csv");
     profileTracking.exceptions(std::ios::badbit | std::ios::failbit);
-    profileTracking << "seq,frame,sensor_time_s,start_monotonic_s,end_monotonic_s,latency_ms,tracking_state,input_prepare_ms\n";
+    profileTracking << "seq,frame,sensor_time_s,start_monotonic_s,end_monotonic_s,latency_ms,tracking_state,input_prepare_ms,"
+                       "stereo_imread_ms,left_width_px,left_height_px,right_width_px,right_height_px\n";
     profileTracking << std::fixed << std::setprecision(9);
 #endif
 
@@ -166,6 +167,10 @@ int main(int argc, char **argv)
             // Read left and right images from file
             imLeft = cv::imread(vstrImageLeft[seq][ni],cv::IMREAD_UNCHANGED);
             imRight = cv::imread(vstrImageRight[seq][ni],cv::IMREAD_UNCHANGED);
+#if ORB_KF_PROFILER
+            const double profileImageReadMs =
+                1000.0 * (ORB_SLAM3::kfprofile::now() - profilePrepareStart);
+#endif
 
             if(imLeft.empty())
             {
@@ -224,7 +229,10 @@ int main(int argc, char **argv)
                 << std::chrono::duration<double>(t2.time_since_epoch()).count() << ','
                 << ttrack * 1000.0 << ',' << SLAM.GetTrackingState() << ','
                 << 1000.0*(std::chrono::duration<double>(t1.time_since_epoch()).count()
-                           -profilePrepareStart) << '\n' << std::flush;
+                           -profilePrepareStart) << ','
+                << profileImageReadMs << ','
+                << imLeft.cols << ',' << imLeft.rows << ','
+                << imRight.cols << ',' << imRight.rows << '\n' << std::flush;
 #endif
 
 
